@@ -44,6 +44,10 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:7px;text-
 @media(max-width:1050px){main{padding:0 14px}.layout{grid-template-columns:minmax(0,1fr) 294px;gap:10px}aside{padding:12px}#tray{grid-template-columns:repeat(5,1fr)}.bar{gap:5px}}
 @media(max-width:800px){.layout{display:flex;flex-direction:column}#piano{height:250px;flex:auto}#keys{height:95px}#scale{min-width:810px}header{gap:6px;padding:12px 0}h1{font-size:19px}header label{display:none}.bar{padding:10px 0}#preset{font-size:19px;width:100%}.tray{padding:12px;margin:0}aside{order:3}main{padding:0 9px}#msg{width:100%}.strip{padding:8px}#tray button{font-size:11px}svg{height:32px}.left{display:contents}section{order:1}.tray{order:2}}
 @media print{main,dialog>.sub,#chartTools{display:none}dialog[open]{position:static;overflow:visible;max-height:none;color:black;background:white;width:100%;border:none;box-shadow:none}dialog::backdrop{background:white}body:has(dialog[open]){overflow:visible}td,th{padding:2px}tr{break-inside:avoid}dialog *{color:black!important}}
+#navigator{padding:4px 14px;background:#181d1a;gap:10px;align-items:center}
+#navigator:not([hidden]){display:flex}#navigator input{flex:1;min-width:50px;height:18px}
+@media(max-width:1050px){.strip{gap:5px}.strip button{padding:5px 7px}.strip #msg{order:4;width:100%}#scale{min-width:810px}.strip select{padding:6px}.bar button{padding:7px 8px}.bar #preset{width:min(260px,100%)}}
+@media(max-width:800px){.bar #preset{width:100%}.bar button{font-size:12px;padding:6px}.bar{gap:4px}.strip #msg{font-size:11px}#piano{height:220px}}
 </style></head><body>
 <main><header><div class="logo"><i></i><i></i><i></i><i></i></div><h1>PREPARED</h1>
 <button id="guide" class="sub">Guide</button><button id="sound">Sound</button><button id="midi">MIDI</button><button id="panic" title="Stop all sounds • Esc">■ Stop</button>
@@ -52,6 +56,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:7px;text-
 <div class="layout"><div class="left"><section>
 <div class="strip row"><b id="total" class="gold"></b><span id="msg" role="status"></span><button class="push" id="zoomOut" aria-label="Zoom out">−</button><button id="zoom">100%</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <div id="case"><div id="scale"><canvas id="piano" aria-label="Grand piano string bed"></canvas><div id="keys"></div></div></div>
+<div id="navigator" hidden><small>A0</small><input id="pan" aria-label="Pan keyboard from bass to treble" type="range" min="0" max="1000"><small>C8</small></div>
 <div class="strip row"><select id="tech" aria-label="Technique"><option>Hammer</option><option>Pluck</option><option>Mute</option><option>Harmonic</option></select>
 <button id="soft">Una corda</button><button id="pedal">Sustain</button><button id="bypass">Bypass</button>
 <span class="push hint">Octave</span><button id="down">−</button><span id="oct"></span><button id="up">+</button></div></section>
@@ -136,7 +141,10 @@ class Piano extends AudioWorkletProcessor {
   for(let j=this.voices.length-1;j>=0;j--){
    let v=this.voices[j],t=v.t;
    if(v.amp<.00001||v.age>v.end){this.voices.splice(j,1);continue}
-   let len=Math.min(t.length,j<10?448:j<24?152:64);
+   // Spend the largest partial budget on recent attacks. Never resume
+   // oscillators that were paused during a busy passage.
+   const newer=this.voices.length-1-j;
+   let len=v.limit=Math.min(v.limit??t.length,newer<10?448:newer<24?152:64);
    let release=v.release?Math.exp(-60/sampleRate):1;
    for(let i=0;i<left.length;i++){
     let y=0;
@@ -485,14 +493,22 @@ for(let id of ['detail','piano']){
  el.onlostpointercapture=()=>{if(drag?.moved){render();preview()}drag=null};
  el.ondragover=e=>e.preventDefault();el.ondrop=e=>{e.preventDefault();let p=locate(e,detail);if(p&&tool)add(p.n,p.f,p.t)}
 }
-function setZoom(v){zoom=clamp(v,1,4);$('scale').style.width=zoom*100+'%';$('zoom').textContent=zoom*100+'%';$('case').scrollLeft=$('scale').clientWidth*(note-20.5)/88-$('case').clientWidth/2}
+function syncPan(){
+ const area=$('case'),range=area.scrollWidth-area.clientWidth;
+ $('navigator').hidden=range<2;
+ if(range>0)$('pan').value=Math.round(1000*area.scrollLeft/range)
+}
+$('case').onscroll=syncPan;
+$('pan').oninput=e=>{let a=$('case');a.scrollLeft=(a.scrollWidth-a.clientWidth)*e.target.value/1000};
+new ResizeObserver(syncPan).observe($('case'));
+function setZoom(v){zoom=clamp(v,1,4);$('scale').style.width=zoom*100+'%';$('zoom').textContent=zoom*100+'%';$('case').scrollLeft=$('scale').clientWidth*(note-20.5)/88-$('case').clientWidth/2;syncPan()}
 $('zoomIn').onclick=()=>setZoom(zoom+.5);$('zoomOut').onclick=()=>setZoom(zoom-.5);$('zoom').onclick=()=>setZoom(1);
 new ResizeObserver(()=>{draw();drawDetail()}).observe($('scale'));window.onresize=drawDetail;
 const keys=$('keys');
 function touch(e){
  let b=document.elementFromPoint(e.clientX,e.clientY)?.closest('#keys button'),id='touch'+e.pointerId,n=+b?.dataset.n;
  if(held.get(id)===n)return;release(id);
- if(n){select(n);strike(id,n,.45+.52*clamp((e.clientY-b.getBoundingClientRect().top)/b.clientHeight,0,1))}
+ if(n){strike(id,n,.45+.52*clamp((e.clientY-b.getBoundingClientRect().top)/b.clientHeight,0,1));select(n)}
 }
 keys.onpointerdown=e=>{keys.setPointerCapture(e.pointerId);touch(e)};
 keys.onpointermove=e=>{if(keys.hasPointerCapture(e.pointerId))touch(e)};
@@ -502,7 +518,7 @@ $('up').onclick=()=>oct(octave+1);$('down').onclick=()=>oct(octave-1);
 window.addEventListener('keydown',e=>{
  if($('modal').open||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return;
  if(e.key==='Escape'){panic();choose(0);return}
- if(['INPUT','SELECT'].includes(e.target.tagName))return;
+ if(e.target.tagName==='SELECT'||(e.target.tagName==='INPUT'&&e.target.type!=='range'))return;
  let k=e.key.toLowerCase(),i='awsedftgyhujkol'.indexOf(k);
  if(i>=0)strike(k,12*(octave+1)+i);
  if(k==='z'||k==='x')oct(octave+(k==='x'?1:-1));
@@ -532,7 +548,7 @@ $('midi').onclick=async()=>{
   wire();$('ports').onchange=e=>{panic();inputId=e.target.value};$('follow').checked=follow;$('follow').onchange=e=>follow=e.target.checked
  }catch{modal('MIDI unavailable','Use Chrome or Edge on desktop over HTTPS and allow MIDI access in site settings. The on-screen keys and computer keyboard still work.')}
 };
-function load(s){before();panic();state=s;choose(0);select(60);msg(s.study?'Cage · study reconstruction':'Ready to play')}
+function load(s){before();panic();bypass=false;$('bypass').classList.remove('active');state=s;choose(0);select(60);msg(s.study?'Cage · study reconstruction':'Ready to play')}
 function factory(title,materials,low,high,spacing){
  let s=fresh(title);
  for(let n=low,i=0;n<=high;n+=spacing,i++){
@@ -607,7 +623,7 @@ $('chart').onclick=()=>{
  rows();$('all').onchange=rows;$('print').onclick=()=>window.print()
 };
 let timer;
-function stopStudy(){clearTimeout(timer);timer=null;$('study').textContent='Practice'}
+function stopStudy(){if(timer)msg('Practice stopped');clearTimeout(timer);timer=null;$('study').textContent='Practice'}
 $('study').onclick=()=>{
  if(timer)return stopStudy();
  modal('Listening practice','<p>Step through your prepared notes or alternate plain and prepared attacks at the same velocity. Play along with MIDI.</p><p><label>Mode <select id="pattern"><option>Plain → prepared</option><option>Prepared scale</option><option>Repeat selected note</option></select></label></p><label>Beats per minute <input type="number" id="bpm" min="20" max="240" value="64"></label><p><button id="start" class="primary">▶ Start loop</button></p>');
